@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Student Attendance System</title>
+<style>
+:root{--bg:#fff;--text:#333;--bar:#2c3e50;--line:#ccc;--head:#ecf0f1;--red:#c0392b;--green:#1e8449;--field:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10151f;--text:#e6e9ef;--bar:#243652;--line:#3a4558;--head:#1d2635;--red:#ff8a80;--green:#6fdc8c;--field:#18202e;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#10151f;--text:#e6e9ef;--bar:#243652;--line:#3a4558;--head:#1d2635;--red:#ff8a80;--green:#6fdc8c;--field:#18202e;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;font-family:Arial,sans-serif;background:var(--bg);color:var(--text)}
+header{background:var(--bar);color:#fff;padding:12px 20px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center}
+header h1{margin:0;font-size:22px}
+header a{color:#fff;margin-right:12px;text-decoration:none}
+main{max-width:850px;margin:auto;padding:20px}
+.box{border:1px solid var(--line);border-radius:6px;padding:15px;margin-bottom:20px}
+.wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th,td{border:1px solid var(--line);padding:8px;text-align:left}
+th{background:var(--head)}
+input,select{padding:8px;font-size:16px;margin:4px 0 10px;background:var(--field);color:var(--text);border:1px solid var(--line);border-radius:4px}
+button,.btn{background:var(--bar);color:#fff;border:0;padding:8px 14px;font-size:15px;border-radius:4px;cursor:pointer;text-decoration:none;display:inline-block}
+button.del{background:#c0392b}
+@media(max-width:480px){th,td{padding:6px 4px;font-size:14px}main{padding:14px}}
+.red{color:var(--red);font-weight:bold}.green{color:var(--green);font-weight:bold}
+</style>
+</head>
+<body>
+<header>
+  <h1>Attendance</h1>
+  <div id="bar"></div>
+</header>
+<main id="app"></main>
+
+<script>
+// ---------- 1. DATABASE (5 tables saved in the browser) ----------
+let db;
+function load() {
+  try { db = JSON.parse(localStorage.getItem("att_db")); } catch (e) { db = null; }
+  if (!db) {                                   // first run: admin, teacher, one class, 5 students
+    db = { n: 100, me: null,
+      users: [{ id: 1, username: "admin", password: "admin123", name: "Admin", role: "admin" },
+              { id: 2, username: "teacher", password: "teacher123", name: "Class Teacher", role: "teacher" }],
+      classes: [{ id: 1, name: "Class 10-A", teacherId: 2 }],
+      students: ["Aarav Shah", "Diya Patel", "Kabir Singh", "Meera Nair", "Rohan Das"]
+        .map((n, i) => ({ id: i + 1, classId: 1, roll: i + 1, name: n, phone: "" })),
+      dates: [], records: [] };
+  }
+}
+function save() { try { localStorage.setItem("att_db", JSON.stringify(db)); } catch (e) {} }
+const newId = () => ++db.n;
+
+// ---------- 2. HELPERS ----------
+const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const local = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const today = () => local(new Date());
+const me = () => db.users.find(u => u.id == db.me);
+const isAdmin = () => me() && me().role == "admin";
+
+let page = "home", cls = 1, msg = "", ok = "", q = "", editId = 0, delId = 0, histId = 0;
+let attDate = today(), from = today().slice(0, 8) + "01", to = today();
+
+// Permission check inside every action, not just hidden buttons
+function need(role) {
+  if (!me() || (role == "admin" && !isAdmin())) { msg = "Not allowed."; draw(); return false; }
+  return true;
+}
+function act(e, fn) { e.preventDefault(); window[fn](Object.fromEntries(new FormData(e.target))); return false; }
+function go(p) { location.hash = p; }
+function setQ(v) { q = v; draw(); }
+function setAtt(v) { attDate = v || today(); ok = ""; draw(); }
+function setFrom(v) { from = v || from; draw(); }
+function setTo(v) { to = v || to; draw(); }
+function setCls(v) { cls = +v; draw(); }
+function editStudent(id) { editId = id; msg = ""; draw(); }
+function openHistory(id) { histId = id; go("history"); }
+
+// ---------- 3. ACTIONS ----------
+function login(f) {
+  const u = db.users.find(u => u.username == f.username.trim() && u.password == f.password);
+  if (!u) { msg = "Wrong username or password."; return draw(); }
+  db.me = u.id; save(); go("home"); draw();
+}
+function logout() { db.me = null; save(); go("home"); draw(); }
+function saveStudent(f) {
+  if (!need("admin")) return;
+  const roll = parseInt(f.roll), name = f.name.trim();
+  const same = db.students.find(s => s.classId == cls && s.roll == roll && s.id != editId);
+  if (!roll || roll < 1 || !name) msg = "Enter a roll number and a name.";
+  else if (same) msg = "That roll number is already used.";
+  else {
+    if (editId) Object.assign(db.students.find(s => s.id == editId), { roll, name, phone: f.phone.trim() });
+    else db.students.push({ id: newId(), classId: cls, roll, name, phone: f.phone.trim() });
+    editId = 0; msg = ""; save();
+  }
+  draw();
+}
+function askDel(id) { delId = id; draw(); }
+function delStudent(id) {
+  if (!need("admin")) return;
+  db.students = db.students.filter(s => s.id != id);
+  db.records = db.records.filter(r => r.studentId != id);
+  delId = 0; save(); draw();
+}
+function addClass(f) {
+  if (!need("admin")) return;
+  if (f.name.trim()) { db.classes.push({ id: newId(), name: f.name.trim(), teacherId: 2 }); save(); }
+  draw();
+}
+function addTeacher(f) {
+  if (!need("admin")) return;
+  const name = f.username.trim();
+  if (!name || f.password.length < 6 || db.users.find(u => u.username == name)) msg = "Username must be new and the password needs 6 or more characters.";
+  else { db.users.push({ id: newId(), username: name, password: f.password, name: f.name.trim() || name, role: "teacher" }); msg = ""; save(); }
+  draw();
+}
+function saveAtt(f) {
+  if (!need("teacher")) return;
+  let d = db.dates.find(d => d.classId == cls && d.date == attDate);
+  if (!d) { d = { id: newId(), classId: cls, date: attDate }; db.dates.push(d); }
+  db.students.filter(s => s.classId == cls).forEach(s => {
+    let status = f["s" + s.id];
+    if (!["present", "absent", "leave"].includes(status)) status = "absent";
+    const r = db.records.find(r => r.dateId == d.id && r.studentId == s.id);
+    if (r) r.status = status; else db.records.push({ dateId: d.id, studentId: s.id, status });
+  });
+  save(); ok = "Attendance saved."; draw();
+}
+// Count a student's records between two dates
+function counts(studentId, a, b) {
+  const c = { present: 0, absent: 0, leave: 0 };
+  db.records.filter(r => r.studentId == studentId).forEach(r => {
+    const d = db.dates.find(d => d.id == r.dateId);
+    if (d && d.date >= a && d.date <= b) c[r.status]++;
+  });
+  return c;
+}
+const pct = c => (c.present + c.absent) ? Math.round(c.present * 100 / (c.present + c.absent)) : null;
+
+// ---------- 4. PAGES ----------
+function viewLogin() {
+  return `<h2>Login</h2><form class="box" onsubmit="return act(event,'login')">
+    Username<br><input name="username" required><br>
+    Password<br><input name="password" type="password" required><br>
+    <p class="red">${esc(msg)}</p><button>Login</button>
+    <p>Try: admin / admin123 or teacher / teacher123</p></form>`;
+}
+function viewHome() {
+  const n = db.students.filter(s => s.classId == cls).length;
+  const days = db.dates.filter(d => d.classId == cls).length;
+  return `<h2>Dashboard</h2><div class="box">Students in this class: <b>${n}</b></div>
+    <div class="box">Days marked: <b>${days}</b></div><a class="btn" href="#attendance">Mark attendance</a>`;
+}
+function viewStudents() {
+  const ed = db.students.find(s => s.id == editId) || {};
+  const list = db.students.filter(s => s.classId == cls && (s.name.toLowerCase().includes(q.toLowerCase()) || String(s.roll).includes(q)))
+    .sort((a, b) => a.roll - b.roll);
+  const form = isAdmin() ? `<form class="box" onsubmit="return act(event,'saveStudent')">
+    <h3>${editId ? "Edit student" : "Add student"}</h3>
+    Roll no<br><input name="roll" type="number" min="1" value="${esc(ed.roll)}" required><br>
+    Name<br><input name="name" value="${esc(ed.name)}" required><br>
+    Phone<br><input name="phone" value="${esc(ed.phone)}"><br>
+    <p class="red">${esc(msg)}</p><button>${editId ? "Save changes" : "Add"}</button>
+    ${editId ? `<button type="button" onclick="editStudent(0)">Cancel</button>` : ""}</form>` : "";
+  const rows = list.map(s => `<tr><td>${s.roll}</td><td>${esc(s.name)}</td><td>${esc(s.phone)}</td><td>
+    <button onclick="openHistory(${s.id})">History</button>
+    ${isAdmin() ? `<button onclick="editStudent(${s.id})">Edit</button> ` +
+      (delId == s.id ? `<button class="del" onclick="delStudent(${s.id})">Sure? Delete</button>` : `<button class="del" onclick="askDel(${s.id})">Delete</button>`) : ""}
+    </td></tr>`).join("");
+  return `<h2>Students</h2>${isAdmin() ? "" : `<p class="red">${esc(msg)}</p>`}<form class="box" onsubmit="setQ(this.q.value);return false">
+    <input name="q" value="${esc(q)}" placeholder="Search name or roll no"> <button>Search</button></form>${form}
+    <div class="wrap"><table><tr><th>Roll</th><th>Name</th><th>Phone</th><th>Actions</th></tr>${rows ||
+    '<tr><td colspan="4">No students found.</td></tr>'}</table></div>`;
+}
+function viewHistory() {
+  const s = db.students.find(s => s.id == histId);
+  if (!s) return `<h2>Student not found</h2>`;
+  const rows = db.records.filter(r => r.studentId == s.id).map(r => ({ date: db.dates.find(d => d.id == r.dateId).date, status: r.status }))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const c = counts(s.id, "0000-01-01", "9999-12-31"), p = pct(c);
+  return `<h2>History: ${esc(s.name)}</h2><div class="box">Present: <b>${c.present}</b> | Absent: <b>${c.absent}</b> |
+    Leave: <b>${c.leave}</b> | Attendance: <b>${p === null ? "-" : p + "%"}</b></div>
+    <div class="wrap"><table><tr><th>Date</th><th>Status</th></tr>${rows.map(r => `<tr><td>${r.date}</td><td>${r.status}</td></tr>`).join("") ||
+    '<tr><td colspan="2">No attendance saved yet.</td></tr>'}</table></div>`;
+}
+function viewAttendance() {
+  const d = db.dates.find(d => d.classId == cls && d.date == attDate);
+  const rows = db.students.filter(s => s.classId == cls).sort((a, b) => a.roll - b.roll).map(s => {
+    const r = d && db.records.find(r => r.dateId == d.id && r.studentId == s.id);
+    const st = r ? r.status : "present";
+    return `<tr><td>${s.roll}</td><td>${esc(s.name)}</td>` + ["present", "absent", "leave"].map(v =>
+      `<td><input type="radio" name="s${s.id}" value="${v}" ${st == v ? "checked" : ""}></td>`).join("") + `</tr>`;
+  }).join("");
+  const text = ok ? `<p class="green">${ok}</p>` : "";
+  return `<h2>Mark attendance</h2><div class="box">Date <input type="date" value="${attDate}" onchange="setAtt(this.value)"></div>${text}
+    <form onsubmit="return act(event,'saveAtt')"><div class="wrap"><table><tr><th>Roll</th><th>Name</th><th>Present</th><th>Absent</th><th>Leave</th></tr>
+    ${rows}</table></div><p><button>Save attendance</button></p></form>`;
+}
+function viewReport() {
+  const rows = db.students.filter(s => s.classId == cls).sort((a, b) => a.roll - b.roll).map(s => {
+    const c = counts(s.id, from, to), p = pct(c);
+    return `<tr><td>${s.roll}</td><td><a href="#history" onclick="histId=${s.id}">${esc(s.name)}</a></td><td>${c.present}</td><td>${c.absent}</td>
+      <td>${c.leave}</td><td class="${p !== null && p < 75 ? "red" : ""}">${p === null ? "-" : p + "%"}</td></tr>`;
+  }).join("");
+  return `<h2>Reports</h2><div class="box">From <input type="date" value="${from}" onchange="setFrom(this.value)">
+    To <input type="date" value="${to}" onchange="setTo(this.value)"></div>
+    <div class="wrap"><table><tr><th>Roll</th><th>Name</th><th>Present</th><th>Absent</th><th>Leave</th><th>Attendance</th></tr>${rows}</table></div>
+    <p>Attendance = present / (present + absent). Leave days are not counted. Below 75% is shown in red.</p>`;
+}
+function viewAdmin() {
+  if (!isAdmin()) return `<h2 class="red">Not allowed</h2>`;
+  return `<h2>Admin</h2><p class="red">${esc(msg)}</p>
+    <form class="box" onsubmit="return act(event,'addClass')"><h3>Add class / batch</h3><input name="name" placeholder="Class name" required> <button>Add class</button></form>
+    <form class="box" onsubmit="return act(event,'addTeacher')"><h3>Add teacher</h3>
+      <input name="name" placeholder="Full name" required> <input name="username" placeholder="Username" required>
+      <input name="password" type="password" placeholder="Password (6+ characters)" required> <button>Add teacher</button></form>
+    <h3>Users</h3><div class="wrap"><table><tr><th>Username</th><th>Name</th><th>Role</th></tr>
+    ${db.users.map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.name)}</td><td>${u.role}</td></tr>`).join("")}</table></div>`;
+}
+
+// ---------- 5. DRAW THE PAGE ----------
+function draw() {
+  const u = me();
+  $bar.innerHTML = u ? `<a href="#home">Home</a><a href="#students">Students</a><a href="#attendance">Attendance</a><a href="#report">Reports</a>` +
+    (isAdmin() ? `<a href="#admin">Admin</a>` : "") + `<a href="#" onclick="logout();return false">Logout (${esc(u.name)})</a>
+    <select onchange="setCls(this.value)">${db.classes.map(c => `<option value="${c.id}" ${c.id == cls ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>` : "";
+  const views = { home: viewHome, students: viewStudents, history: viewHistory, attendance: viewAttendance, report: viewReport, admin: viewAdmin };
+  $app.innerHTML = u ? (views[page] || viewHome)() : viewLogin();
+}
+const $bar = document.getElementById("bar"), $app = document.getElementById("app");
+window.addEventListener("hashchange", () => { page = location.hash.slice(1) || "home"; msg = ok = ""; delId = editId = 0; draw(); });
+load(); page = location.hash.slice(1) || "home"; draw();
+</script>
+</body>
+</html>
